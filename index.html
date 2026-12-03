@@ -904,12 +904,28 @@ button.pill.like{cursor:pointer;background:transparent;font-family:var(--mono)}b
   </form>
 </div>
 <div class="dlg" id="nameDlg" hidden role="dialog" aria-modal="true" aria-labelledby="nmH">
-  <form class="dlgbox" id="nameForm" style="max-width:420px">
-    <b id="nmH" style="font-size:18px">你是誰？</b>
-    <div class="hint">輸入團員看得懂的名字。之後誰改了哪首歌都會記下來。存在這台裝置上，下次不用再輸入。</div>
-    <input type="text" id="nmIn" maxlength="20" placeholder="例如：Jacky、貝斯阿明" required autocomplete="nickname">
-    <div class="row" style="justify-content:flex-end"><button type="button" class="ghost" id="nmCancel">稍後再說</button><button class="primary" type="submit">好</button></div>
-  </form>
+  <div class="dlgbox" style="max-width:440px;display:grid;gap:12px">
+    <div class="pkhead"><b id="nmH" style="font-size:18px">登入和弦室</b><button type="button" class="ghost" id="nmCancel" aria-label="關閉">✕</button></div>
+    <form id="lgForm" style="display:grid;gap:10px">
+      <div class="hint">看譜不用登入。要改譜、按讚、許願時才需要。輸入 Email，我們會寄一封登入信，點信裡的連結就好，不用密碼。</div>
+      <input type="email" id="lgEmail" placeholder="you@example.com" required autocomplete="email">
+      <button class="primary" type="submit" id="lgGo">寄登入信</button>
+      <div class="small" id="lgMsg"></div>
+    </form>
+    <div id="pfBox" hidden style="display:grid;gap:10px">
+      <div class="hint">第一次登入，取一個團員看得懂的名字。你改過的譜都會署這個名字。</div>
+      <form id="pfForm" class="row"><input type="text" id="pfName" maxlength="20" placeholder="例如：貝斯阿明" style="flex:1"><button class="primary" type="submit">用這個名字</button></form>
+      <details id="pfClaimBox"><summary class="small">以前用名字編過譜？認領舊名字，接回你的分數和署名</summary>
+        <div class="row" style="margin-top:8px"><select id="pfOld" style="flex:1"></select><button type="button" id="pfClaim">申請認領</button></div>
+        <div class="small">送出後由管理員核准。核准前可以先用新名字。</div></details>
+      <div class="small" id="pfMsg"></div>
+    </div>
+    <div id="acBox" hidden style="display:grid;gap:10px">
+      <div><b id="acName"></b> <span class="small" id="acMail"></span></div>
+      <div id="acClaims"></div>
+      <div class="row" style="justify-content:space-between"><button type="button" id="acRename" class="ghost">改名字</button><button type="button" id="acOut">登出</button></div>
+    </div>
+  </div>
 </div>
 <div class="dlg" id="bulkDlg" hidden role="dialog" aria-modal="true" aria-labelledby="bkH">
   <div class="dlgbox" style="width:min(720px,100%)">
@@ -1231,7 +1247,7 @@ function renderList(){
 let lb=[],lbOk=true;
 const CR_LV=[[200,'管理員'],[30,'校對員'],[0,'貢獻者']];
 const levelOf=p=>CR_LV.find(l=>p>=l[0])[1];
-const isAdmin=()=>lbOk&&lb.length>0&&scoreOf(me)>=200;
+const isAdmin=()=>!!PROFILE?.is_admin||(lbOk&&lb.length>0&&scoreOf(me)>=200);
 const scoreOf=w=>lb.find(x=>x.who===w)?.pts||0;
 function badges(r){const b=[];if(r.verified>=100)b.push('🏅 百首校對者');else if(r.verified>=10)b.push('✅ 十首校對者');
   if(r.edits>=50)b.push('✍️ 勤勞改譜');if(r.top_artist&&r.edits+r.verified>=5)b.push(`🎤 ${r.top_artist} 專家`);return b;}
@@ -1255,12 +1271,37 @@ async function verifySong(){const s=cur();if(!me){askName();return;}
   const {data,error}=await sb.rpc('verify_song',{p_song:s.id,p_who:me});
   if(error||data!=='ok'){toast(error?error.message:data);return;}
   s.status='verified';s.verifiedBy=me;cacheAll();render();toast('已確認校對，+5 分');loadCredits();}
-// ---- 使用者名稱（自己輸入，存在這台裝置） ----
-let me=lsGet('cb_name','')||'';
-function showMe(){$('meName').textContent=me+(me&&lbOk&&lb.length?`・${scoreOf(me)} 分`:'');}
-function askName(){$('nmIn').value=me;$('nameDlg').hidden=false;setTimeout(()=>$('nmIn').focus(),30);}
-$('meBtn').onclick=askName;$('nmCancel').onclick=()=>$('nameDlg').hidden=true;
-$('nameForm').onsubmit=e=>{e.preventDefault();const v=$('nmIn').value.trim().slice(0,20);if(!v)return;me=v;lsSet('cb_name',me);showMe();$('nameDlg').hidden=true;toast(`嗨 ${me}，之後的修改都會記在你名下`);};
+// ---- 登入（Email 魔法連結）與顯示名稱 ----
+let me='',SESSION=null,PROFILE=null;
+function showMe(){$('meName').textContent=me?me+(lbOk&&lb.length?`・${scoreOf(me)} 分`:''):'登入';}
+function askName(){openAcct();}
+$('meBtn').onclick=openAcct;$('nmCancel').onclick=()=>$('nameDlg').hidden=true;
+async function openAcct(){if(!sb){toast('還沒連上資料庫');return;}$('nameDlg').hidden=false;
+  const show=k=>['lgForm','pfBox','acBox'].forEach(x=>$(x).hidden=x!==k);
+  if(!SESSION){$('nmH').textContent='登入和弦室';show('lgForm');$('lgMsg').textContent='';setTimeout(()=>$('lgEmail').focus(),30);return;}
+  if(!PROFILE||PROFILE._rename){$('nmH').textContent=PROFILE?'改名字':'歡迎！取個名字';show('pfBox');$('pfName').value=PROFILE?.name||'';$('pfMsg').textContent='';
+    const {data}=await sb.rpc('used_names');$('pfOld').innerHTML=(data||[]).map(r=>`<option>${esc(r.name)}</option>`).join('');$('pfClaimBox').hidden=!(data||[]).length;
+    const {data:mine}=await sb.from('name_claims').select('old_name,status').eq('user_id',SESSION.user.id).eq('status','pending');
+    if(mine?.length)$('pfMsg').textContent=`你申請認領「${mine[0].old_name}」，等管理員核准中。`;setTimeout(()=>$('pfName').focus(),30);return;}
+  $('nmH').textContent='我的帳號';show('acBox');$('acName').textContent=PROFILE.name+(lbOk?`・${scoreOf(PROFILE.name)} 分`:'');$('acMail').textContent=SESSION.user.email||'';
+  $('acClaims').innerHTML='';if(PROFILE.is_admin)drawClaims();}
+$('lgForm').onsubmit=async e=>{e.preventDefault();const em=$('lgEmail').value.trim();if(!em)return;$('lgGo').disabled=true;$('lgMsg').textContent='寄信中…';
+  const {error}=await sb.auth.signInWithOtp({email:em,options:{emailRedirectTo:location.origin+location.pathname}});$('lgGo').disabled=false;
+  $('lgMsg').textContent=error?(/rate|limit|seconds/i.test(error.message)?'寄太多封了，請等一下再試':'寄信失敗：'+error.message):`已寄到 ${em}，去收信點連結就會登入（可以關掉這個視窗）。`;};
+$('pfForm').onsubmit=async e=>{e.preventDefault();const n=$('pfName').value.trim();if(!n)return;const {data,error}=await sb.rpc('set_my_name',{p_name:n});
+  if(error||data!=='ok'){$('pfMsg').textContent=error?error.message:data;return;}await loadProfile();$('nameDlg').hidden=true;toast(`嗨 ${me}！之後你改的譜都會署這個名字`);};
+$('pfClaim').onclick=async()=>{const o=$('pfOld').value;if(!o)return;const {data,error}=await sb.rpc('claim_name',{p_old:o});
+  $('pfMsg').textContent=error?error.message:data==='ok'?`已申請認領「${o}」，管理員核准後就會接上。先取個新名字也可以。`:data;};
+$('acOut').onclick=async()=>{await sb.auth.signOut();$('nameDlg').hidden=true;toast('已登出');};
+$('acRename').onclick=()=>{PROFILE._rename=true;openAcct();};
+async function drawClaims(){const {data}=await sb.from('name_claims').select('id,old_name,status,at').eq('status','pending').order('at');
+  $('acClaims').innerHTML=(data||[]).length?'<b class="small">待核准的認領</b>'+data.map(c=>`<div class="row" style="justify-content:space-between"><span>認領「${esc(c.old_name)}」</span><span><button data-ok="${c.id}">核准</button> <button class="ghost" data-no="${c.id}">拒絕</button></span></div>`).join(''):'<span class="small">沒有待核准的認領</span>';
+  $('acClaims').onclick=async e=>{const b=e.target.closest('[data-ok],[data-no]');if(!b)return;const {data:r,error}=await sb.rpc('decide_claim',{p_id:+(b.dataset.ok||b.dataset.no),p_ok:!!b.dataset.ok});toast(error?error.message:r==='ok'?'已處理':r);drawClaims();};}
+async function loadProfile(){if(!SESSION){PROFILE=null;me='';showMe();render();return;}
+  const {data}=await sb.from('profiles').select('*').eq('id',SESSION.user.id).maybeSingle();PROFILE=data||null;me=PROFILE?.name||'';showMe();loadLikes?.();render();
+  if(!PROFILE)openAcct();}
+function initAuth(){sb.auth.getSession().then(({data})=>{SESSION=data.session;loadProfile();});
+  sb.auth.onAuthStateChange((ev,ses)=>{const was=SESSION?.user?.id;SESSION=ses;if(was!==ses?.user?.id)loadProfile();});}
 showMe();if(!me)setTimeout(askName,600);
 // ---- 網址路由：#/、#/songs、#/sets、#/song/id、#/set/id ----
 const viewedNow=new Set();
@@ -2668,7 +2709,7 @@ window.addEventListener('offline',()=>{online=false;status('離線中，修改�
   if(c){songs=c.songs||[];setlists=c.setlists||[];}
   route();
   if(!CFG.supabaseUrl||!window.supabase){status('沒有連上資料庫，顯示上次的內容','off');return;}
-  sb=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseAnonKey);
+  sb=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseAnonKey);initAuth();
   connect().then(subscribe);
   if('serviceWorker' in navigator){
     // 有新版本時自動換上（不會在打字或舞台模式中打斷）
