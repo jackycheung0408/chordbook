@@ -907,7 +907,7 @@ button.pill.like{cursor:pointer;background:transparent;font-family:var(--mono)}b
   <div class="dlgbox" style="max-width:440px;display:grid;gap:12px">
     <div class="pkhead"><b id="nmH" style="font-size:18px">登入和弦室</b><button type="button" class="ghost" id="nmCancel" aria-label="關閉">✕</button></div>
     <form id="lgForm" style="display:grid;gap:10px">
-      <div class="hint">看譜不用登入。要改譜、按讚、許願時才需要。輸入 Email，我們會寄一封登入信，點信裡的連結就好，不用密碼。</div>
+      <div class="hint">首頁誰都能看；看譜、歌單、改譜要先登入。輸入 Email，我們會寄一封登入信，點信裡的連結就好，不用密碼。</div>
       <input type="email" id="lgEmail" placeholder="you@example.com" required autocomplete="email">
       <button class="primary" type="submit" id="lgGo">寄登入信</button>
       <div class="small" id="lgMsg"></div>
@@ -1272,13 +1272,13 @@ async function verifySong(){const s=cur();if(!me){askName();return;}
   if(error||data!=='ok'){toast(error?error.message:data);return;}
   s.status='verified';s.verifiedBy=me;cacheAll();render();toast('已確認校對，+5 分');loadCredits();}
 // ---- 登入（Email 魔法連結）與顯示名稱 ----
-let me='',SESSION=null,PROFILE=null;
+let me='',SESSION=null,PROFILE=null,AUTHREADY=false;
 function showMe(){$('meName').textContent=me?me+(lbOk&&lb.length?`・${scoreOf(me)} 分`:''):'登入';}
 function askName(){openAcct();}
 $('meBtn').onclick=openAcct;$('nmCancel').onclick=()=>$('nameDlg').hidden=true;
-async function openAcct(){if(!sb){toast('還沒連上資料庫');return;}$('nameDlg').hidden=false;
+async function openAcct(why){if(!sb){toast('還沒連上資料庫');return;}$('nameDlg').hidden=false;
   const show=k=>['lgForm','pfBox','acBox'].forEach(x=>$(x).hidden=x!==k);
-  if(!SESSION){$('nmH').textContent='登入和弦室';show('lgForm');$('lgMsg').textContent='';setTimeout(()=>$('lgEmail').focus(),30);return;}
+  if(!SESSION){$('nmH').textContent='登入和弦室';show('lgForm');$('lgMsg').textContent=typeof why==='string'?why:'';setTimeout(()=>$('lgEmail').focus(),30);return;}
   if(!PROFILE||PROFILE._rename){$('nmH').textContent=PROFILE?'改名字':'歡迎！取個名字';show('pfBox');$('pfName').value=PROFILE?.name||'';$('pfMsg').textContent='';
     const {data}=await sb.rpc('used_names');$('pfOld').innerHTML=(data||[]).map(r=>`<option>${esc(r.name)}</option>`).join('');$('pfClaimBox').hidden=!(data||[]).length;
     const {data:mine}=await sb.from('name_claims').select('old_name,status').eq('user_id',SESSION.user.id).eq('status','pending');
@@ -1300,7 +1300,7 @@ async function drawClaims(){const {data}=await sb.from('name_claims').select('id
 async function loadProfile(){if(!SESSION){PROFILE=null;me='';showMe();render();return;}
   const {data}=await sb.from('profiles').select('*').eq('id',SESSION.user.id).maybeSingle();PROFILE=data||null;me=PROFILE?.name||'';showMe();loadLikes?.();render();
   if(!PROFILE)openAcct();}
-function initAuth(){sb.auth.getSession().then(({data})=>{SESSION=data.session;loadProfile();});
+function initAuth(){sb.auth.getSession().then(({data})=>{SESSION=data.session;AUTHREADY=true;loadProfile();if(!SESSION)route();});
   sb.auth.onAuthStateChange((ev,ses)=>{const was=SESSION?.user?.id;SESSION=ses;if(was!==ses?.user?.id)loadProfile();});}
 showMe();if(!me)setTimeout(askName,600);
 // ---- 網址路由：#/、#/songs、#/sets、#/song/id、#/set/id ----
@@ -1309,6 +1309,8 @@ function noteView(id){lsSet('cb_seen',[id,...lsGet('cb_seen',[]).filter(x=>x!==i
   if(viewedNow.has(id)||!sb)return;viewedNow.add(id);sb.from('song_views').insert({song_id:id}).then(()=>{rankCache={};},()=>{});}
 function route(){
   const h=location.hash.replace(/^#\/?/,'').split('/');
+  // 首頁誰都能看；進到歌曲、歌單等第二層要先登入
+  if(h[0]&&h[0]!=='home'&&sb&&AUTHREADY&&!SESSION){if(location.hash!=='#/')history.replaceState(null,'','#/');view='home';render();openAcct('看譜、歌單要先登入，只要輸入 Email 收一封信就好。');return;}
   const prev=view+curId+curSet,pv=view,ps=curSet;
   if(h[0]==='song'&&h[1]){if(pv==='set')backTo={set:ps};else if(pv==='home')backTo={home:1};else if(pv!=='song')backTo=null;view='song';curId=h[1];lsSet('cb_cur',curId);noteView(curId);}
   else if(h[0]==='set'&&h[1]){view='set';curSet=h[1];}
